@@ -62,7 +62,8 @@ Three modes, and no generic `get`/`request` escape hatch.
   any other write raises `SyncOperationNotAllowedError` before HTTP.
 - `mode: :full_write` — permits every mutation this gem exposes a method for.
   It carries **no** operation allowlist, so the per-area API classes are the
-  only curated surface, and this gem deliberately exposes no user deletion.
+  only curated surface. That surface includes `users.delete`, which removes a
+  user permanently: the consumer has to restrict who may reach it.
   Note that `Connection#request` is public, so that curation is a convention,
   not an enforced boundary.
 
@@ -122,6 +123,12 @@ write_client.users.update(domain_id: 12, user_id: mailbox.id,
 
 write_client.users.delegates(domain_id: 12, user_id: mailbox.id)      # => ["kim@example.com"]
 write_client.users.grant_store_access(domain_id: 12, user_id: mailbox.id, address: "kim@example.com")
+
+# Deletes the user permanently. delete_files: true also removes the mailbox
+# store, which stays on disk otherwise. When the store is in use the server
+# answers 202 and finishes in the background: the answer then carries "taskID".
+answer = write_client.users.delete(domain_id: 12, user_id: mailbox.id, delete_files: true)
+answer["taskID"] # => nil when the user is already gone
 ```
 
 ### The three permission lists are not exclusively yours
@@ -171,6 +178,7 @@ token cannot be logged by accident.
 | `client.users.downsync` | `PUT /domains/{domainID}/users/{userID}/downsync` |
 | `client.users.create` | `POST /domains/{domainID}/users` |
 | `client.users.update` | `PATCH /domains/{domainID}/users/{userID}` |
+| `client.users.delete` | `DELETE /domains/{domainID}/users/{userID}` |
 | `client.users.delegates` | `GET /domains/{domainID}/users/{userID}/delegates` |
 | `client.users.set_delegates` | `PUT /domains/{domainID}/users/{userID}/delegates` |
 | `client.users.sendas` | `GET /domains/{domainID}/users/{userID}/sendas` |
@@ -267,8 +275,8 @@ bundle exec rspec spec/live/v1_read_spec.rb
 # controlled LDAP import + downsync for a dedicated persistent test account
 GROMMUNIO_LIVE_SYNC=1 bundle exec rspec spec/live/v1_sync_spec.rb
 
-# controlled shared-mailbox creation; leaves a real object behind, because
-# this gem exposes no deletion - remove it in the admin web afterwards
+# controlled shared-mailbox creation, update and deletion; if an example
+# fails before the last one, remove the mailbox in the admin web
 GROMMUNIO_LIVE_MUTATE=1 GROMMUNIO_LIVE_SHARED_MAILBOX=info.test@example.test \
   bundle exec rspec spec/live/v1_write_spec.rb
 ```

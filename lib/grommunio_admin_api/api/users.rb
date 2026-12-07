@@ -85,6 +85,23 @@ module GrommunioAdminApi
         Resources.wrap_user_or_generic(body)
       end
 
+      # DELETE /domains/{domainID}/users/{userID} — deletes one user permanently.
+      # The server may finish the deletion in the background when the mailbox
+      # store is in use: it then answers 202, the user stays marked as deleted
+      # and the answer carries "taskID".
+      #
+      # @param delete_files [Boolean] also remove the mailbox store. Left on
+      #   disk otherwise
+      # @param delete_chat_user [Boolean, nil] false keeps the chat user, nil
+      #   leaves the upstream default (delete it)
+      # @return [Resource] the upstream answer: "message", and "taskID" for a
+      #   deferred deletion. The gem does not poll the task
+      def delete(domain_id:, user_id:, delete_files: false, delete_chat_user: nil)
+        body = connection.request(:delete, "/domains/#{domain_id}/users/#{user_id}",
+                                  query: { deleteFiles: delete_files, deleteChatUser: delete_chat_user })
+        Resource.new(body)
+      end
+
       # GET /domains/{domainID}/users/{userID}/delegates — addresses allowed to
       # send mail on behalf of this mailbox.
       #

@@ -215,6 +215,62 @@ RSpec.describe GrommunioAdminApi::Api::Users do
     end
   end
 
+  describe "#delete" do
+    it "deletes one user and keeps the mailbox store by default" do
+      delete = stub_write(:delete, "/domains/12/users/44?deleteFiles=false", body: { "message" => "isded" })
+
+      answer = build_client(mode: :full_write).users.delete(domain_id: 12, user_id: 44)
+
+      expect(delete).to have_been_requested.once
+      expect(answer).to be_an_instance_of(GrommunioAdminApi::Resource)
+      expect(answer["message"]).to eq("isded")
+      expect(answer["taskID"]).to be_nil
+    end
+
+    it "sends both flags when the caller sets them" do
+      delete = stub_write(:delete, "/domains/12/users/44?deleteFiles=true&deleteChatUser=false",
+                          body: { "message" => "isded" })
+
+      build_client(mode: :full_write).users
+                                     .delete(domain_id: 12, user_id: 44, delete_files: true, delete_chat_user: false)
+
+      expect(delete).to have_been_requested.once
+    end
+
+    it "returns the task of a deletion the server finishes in the background" do
+      deferred = { "message" => "Store in use, user marked as deleted. Deletion continues in background task #7",
+                   "taskID" => 7 }
+      stub_write(:delete, "/domains/12/users/44?deleteFiles=true", status: 202, body: deferred)
+
+      answer = build_client(mode: :full_write).users.delete(domain_id: 12, user_id: 44, delete_files: true)
+
+      expect(answer["taskID"]).to eq(7)
+    end
+
+    it "raises when the store is in use and the deletion cannot be deferred" do
+      stub_write(:delete, "/domains/12/users/44?deleteFiles=false",
+                 status: 409, body: { "message" => "Cannot delete user: store in use" })
+
+      expect { build_client(mode: :full_write).users.delete(domain_id: 12, user_id: 44) }
+        .to raise_error(GrommunioAdminApi::ClientError) { |error| expect(error.status).to eq(409) }
+    end
+
+    it "raises NotFoundError for a user that is already gone" do
+      stub_write(:delete, "/domains/12/users/44?deleteFiles=false",
+                 status: 404, body: { "message" => "User #44 not found" })
+
+      expect { build_client(mode: :full_write).users.delete(domain_id: 12, user_id: 44) }
+        .to raise_error(GrommunioAdminApi::NotFoundError)
+    end
+
+    it "is rejected before any socket access in sync_only mode" do
+      expect { build_client(mode: :sync_only).users.delete(domain_id: 12, user_id: 44) }
+        .to raise_error(GrommunioAdminApi::SyncOperationNotAllowedError)
+
+      expect_no_http_requests
+    end
+  end
+
   describe "delegates and sendas" do
     %i[delegates sendas].each do |list|
       it "reads #{list} as plain addresses" do
