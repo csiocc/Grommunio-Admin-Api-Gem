@@ -2,14 +2,15 @@
 
 # Controlled live shared-mailbox creation. Runs only with explicit opt-in
 # (GROMMUNIO_LIVE_MUTATE=1) against a non-production instance, because it
-# leaves a real object behind: this gem exposes no user deletion, so the
-# created mailbox has to be removed in the admin web afterwards.
+# creates a real object. The last example deletes it again; if an earlier one
+# fails, the mailbox has to be removed in the admin web.
 #
 # It answers the things the OpenAPI document does not:
 #   - is a password required for status 4 (shared mailbox)?
 #   - what does the 201 body actually carry?
 #   - which status code comes back for a duplicate username?
 #   - does a PATCH merge properties, and does nil delete one?
+#   - does a DELETE with delete_files answer 200 or defer with 202?
 #
 #   GROMMUNIO_LIVE_MUTATE=1 GROMMUNIO_LIVE_SHARED_MAILBOX=info.test@example.ch \
 #     bundle exec rspec spec/live/v1_write_spec.rb
@@ -54,8 +55,6 @@ RSpec.describe "live V1 writes", :live do
 
     expect(duplicate).not_to be_nil, "a duplicate username was accepted - that changes the consumer's error handling"
     warn "duplicate username -> HTTP #{duplicate.status} (#{duplicate.class}), body: #{duplicate.body.inspect}"
-
-    warn "REMINDER: remove #{username} from domain #{live_domain_id} in the admin web"
   end
 
   # Runs against the mailbox the example above leaves behind. Proves the two
@@ -77,5 +76,22 @@ RSpec.describe "live V1 writes", :live do
     client.users.update(domain_id: live_domain_id, user_id: existing.id,
                         attributes: { "properties" => { "addressbookroomcapacity" => nil } })
     expect(read_back.call.property(:addressbookroomcapacity)).to be_nil
+  end
+
+  # Removes the mailbox the first example created, store included.
+  it "deletes the user with its mailbox store" do
+    existing = client.users.list(domain_id: live_domain_id, username: username).first
+    skip "#{username} does not exist upstream - run the create example first" unless existing
+
+    answer = client.users.delete(domain_id: live_domain_id, user_id: existing.id, delete_files: true)
+
+    # 200 carries only a message, 202 adds the task that finishes the deletion
+    warn "delete answer: #{answer.to_h.inspect}"
+    if answer["taskID"]
+      expect(client.users.get(domain_id: live_domain_id, user_id: existing.id)).to be_deleted
+    else
+      expect { client.users.get(domain_id: live_domain_id, user_id: existing.id) }
+        .to raise_error(GrommunioAdminApi::NotFoundError)
+    end
   end
 end
